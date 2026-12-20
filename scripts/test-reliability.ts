@@ -192,7 +192,10 @@ async function assertToolHonesty(): Promise<void> {
     "vendor/session mismatch must be rejected",
   );
 
-  const first = await logQuote(base);
+  const simultaneous = await Promise.all(Array.from({length: 20}, () => logQuote(base)));
+  assert.ok(simultaneous.every(r => r.ok));
+  assert.equal(new Set(simultaneous.map(r => r.ok && r.quote.id)).size, 1);
+  const first = simultaneous[0];
   assert.equal(first.ok, true);
   const retry = await logQuote(base);
   assert.equal(retry.ok, true, "exact tool retry must be idempotent");

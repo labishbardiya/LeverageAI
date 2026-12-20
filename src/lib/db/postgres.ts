@@ -1,6 +1,7 @@
 /**
  * Postgres DataStore — parameterized queries only.
  */
+import { checkQuote, type QuoteWrite } from "./store";
 import type {
   Job,
   JobSpec,
@@ -318,14 +319,33 @@ export class PostgresStore implements DataStore {
     return rows[0] ? mapSession(rows[0]) : null;
   }
 
-  async createQuote(input: CreateQuoteInput): Promise<Quote> {
+  async createQuote(input: CreateQuoteInput): Promise<QuoteWrite> {
     const pool = getPool();
     const client = await pool.connect();
     try {
-      await client.query("BEGIN");
+      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+      // Serialize across processes, including when there is no initial quote yet.
+      const session = await client.query(
+        "SELECT status, outcome_type FROM sessions WHERE id = $1 AND job_id = $2 AND vendor_id = $3 FOR UPDATE",
+        [input.session_id, input.job_id, input.vendor_id]
+      );
+      if (!session.rowCount) throw new Error("Quote session changed");
+      if (session.rows[0].status === "closed" || session.rows[0].outcome_type != null) {
+        await client.query("ROLLBACK");
+        return {code: "SESSION_CLOSED", error: "Cannot log a quote after the session has closed"};
+      }
+      const previous = await client.query(
+        "SELECT * FROM quotes WHERE session_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1",
+        [input.session_id]
+      );
+      const existing = checkQuote(input, previous.rows[0] && mapQuote(previous.rows[0]));
+      if (existing) {
+        await client.query("COMMIT");
+        return existing;
+      }
       const { rows } = await client.query(
-        `INSERT INTO quotes (session_id, job_id, vendor_id, line_items, total, red_flag, notes)
-         VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7)
+        `INSERT INTO quotes (session_id, job_id, vendor_id, line_items, total, red_flag, notes, created_at)
+         VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, clock_timestamp())
          RETURNING *`,
         [
           input.session_id,
