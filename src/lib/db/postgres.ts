@@ -217,7 +217,7 @@ export class PostgresStore implements DataStore {
     const { rows } = await pool.query(
       `SELECT * FROM sessions
        WHERE negotiator_conversation_id = $1 OR counter_conversation_id = $1
-       ORDER BY created_at DESC
+       ORDER BY created_at DESC, id DESC
        LIMIT 1`,
       [conversation_id]
     );
