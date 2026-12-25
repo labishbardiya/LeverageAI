@@ -185,45 +185,6 @@ export async function logQuote(raw: unknown): Promise<LogQuoteResult> {
     };
   }
 
-  const existingQuotes = (await store.listQuotesByJob(input.job_id)).filter(
-    (quote) => quote.session_id === input.session_id,
-  );
-  const latest = existingQuotes.at(-1);
-  if (latest) {
-    const sameLines =
-      JSON.stringify(latest.line_items) ===
-      JSON.stringify(
-        input.line_items.map(({ label, amount, optional }) => ({
-          label,
-          amount,
-          ...(optional !== undefined ? { optional } : {}),
-        })),
-      );
-    if (latest.total === input.total && sameLines) {
-      return {
-        ok: true,
-        quote: latest,
-        completeness: assessQuoteCompleteness(
-          loadVertical(job.vertical),
-          latest.line_items,
-        ),
-      };
-    }
-    if (input.is_update !== true) {
-      return {
-        ok: false,
-        code: "UPDATE_FLAG_REQUIRED",
-        error: "A prior quote exists; set is_update=true for a changed offer",
-      };
-    }
-  } else if (input.is_update === true) {
-    return {
-      ok: false,
-      code: "INITIAL_QUOTE_REQUIRED",
-      error: "is_update=true requires a previously logged quote",
-    };
-  }
-
   // Red-flag from config only (threshold_below_benchmark, never hardcode 0.30)
   let red_flag = false;
   let completeness: QuoteCompleteness = {
@@ -252,6 +213,7 @@ export async function logQuote(raw: unknown): Promise<LogQuoteResult> {
   }
 
   const quote = await store.createQuote({
+    is_update: input.is_update,
     session_id: input.session_id,
     job_id: input.job_id,
     vendor_id: input.vendor_id,
@@ -265,5 +227,6 @@ export async function logQuote(raw: unknown): Promise<LogQuoteResult> {
     notes: input.notes ?? null,
   });
 
+  if ("code" in quote) return {ok: false, ...quote};
   return { ok: true, quote, completeness };
 }
