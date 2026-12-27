@@ -2,6 +2,7 @@
  * In-memory store fallback when DATABASE_URL is missing.
  */
 import { randomUUID } from "crypto";
+import { checkQuote, type QuoteWrite } from "./store";
 import type {
   Job,
   OutcomeType,
@@ -216,7 +217,12 @@ export class MemoryStore implements DataStore {
     return { ...next };
   }
 
-  async createQuote(input: CreateQuoteInput): Promise<Quote> {
+  async createQuote(input: CreateQuoteInput): Promise<QuoteWrite> {
+    // Keep the read and insert synchronous in the in-memory backend.
+    const latest = [...getTables().quotes.values()].reverse()
+      .find(q => q.session_id === input.session_id);
+    const existing = checkQuote(input, latest);
+    if (existing) return existing;
     const quote: Quote = {
       id: randomUUID(),
       session_id: input.session_id,

@@ -25,6 +25,7 @@ export interface CreateSessionInput {
 }
 
 export interface CreateQuoteInput {
+  is_update?: boolean;
   session_id: string;
   job_id: string;
   vendor_id: string;
@@ -86,7 +87,7 @@ export interface DataStore {
     >
   ): Promise<Session | null>;
 
-  createQuote(input: CreateQuoteInput): Promise<Quote>;
+  createQuote(input: CreateQuoteInput): Promise<QuoteWrite>;
   listQuotesByJob(job_id: string): Promise<Quote[]>;
   listQuotesByJobExcludingSession(
     job_id: string,
@@ -112,4 +113,25 @@ export interface DataStore {
   createToolCall(input: CreateToolCallInput): Promise<ToolCallRecord>;
   listToolCallsBySession(session_id: string): Promise<ToolCallRecord[]>;
   listToolCallsByJob(job_id: string): Promise<ToolCallRecord[]>;
+}
+
+export type QuoteWrite = Quote | {code: string; error: string};
+
+// Called inside the session write lock. Compare fields, not JSON object key order.
+export function checkQuote(input: CreateQuoteInput, latest?: Quote): QuoteWrite | undefined {
+  if (!latest) {
+    if (input.is_update) {
+      return {code: "INITIAL_QUOTE_REQUIRED", error: "is_update=true requires a previously logged quote"};
+    }
+    return;
+  }
+  if (latest.total === input.total && latest.line_items.length === input.line_items.length &&
+      latest.line_items.every((line, i) => {
+        const next = input.line_items[i];
+        return line.label === next.label && line.amount === next.amount &&
+          line.optional === next.optional;
+      })) return latest;
+  if (!input.is_update) {
+    return {code: "UPDATE_FLAG_REQUIRED", error: "A prior quote exists; set is_update=true for a changed offer"};
+  }
 }
